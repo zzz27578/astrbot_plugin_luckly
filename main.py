@@ -7,8 +7,8 @@ from pathlib import Path
 from typing import Iterable
 from astrbot.api import AstrBotConfig
 from astrbot.api.event import filter, AstrMessageEvent
-from astrbot.api.star import Context, Star, register
-from astrbot.api.message_components import *
+from astrbot.api.star import Context, Star
+from astrbot.api.message_components import At, Image, Node, Plain
 from .modules.m_sign_in import handle_sign_in
 
 # ================= 🔌 核心底座与模块导入 =================
@@ -69,57 +69,6 @@ def _normalize_luck_command_flexible(raw_text: str, config: dict | None = None) 
     return None
 
 
-def _bool_from_unknown(value) -> bool | None:
-    if isinstance(value, bool):
-        return value
-    if isinstance(value, (int, float)):
-        return bool(value)
-    if isinstance(value, str):
-        text = value.strip().lower()
-        if text in {"1", "true", "yes", "y", "on", "admin", "owner", "administrator", "superuser"}:
-            return True
-        if text in {"0", "false", "no", "n", "off", "member", "user", "normal"}:
-            return False
-    return None
-
-
-def _call_noarg_bool(target, name: str) -> bool | None:
-    candidate = getattr(target, name, None)
-    if candidate is None:
-        return None
-    if callable(candidate):
-        try:
-            return _bool_from_unknown(candidate())
-        except TypeError:
-            return None
-        except Exception:
-            return None
-    return _bool_from_unknown(candidate)
-
-
-def _collect_native_admin_targets(event: AstrMessageEvent) -> list[object]:
-    targets: list[object] = []
-
-    def add(value):
-        if value is not None:
-            targets.append(value)
-
-    add(event)
-    for name in ("message_obj", "session", "sender", "context"):
-        add(getattr(event, name, None))
-    sender_getter = getattr(event, "get_sender", None)
-    if callable(sender_getter):
-        try:
-            add(sender_getter())
-        except Exception:
-            pass
-    message_obj = getattr(event, "message_obj", None)
-    if message_obj is not None:
-        for name in ("sender", "group", "scene"):
-            add(getattr(message_obj, name, None))
-    return targets
-
-
 def _deep_merge_dict(base: dict, override: dict) -> dict:
     result = dict(base or {})
     for k, v in (override or {}).items():
@@ -162,70 +111,14 @@ def _normalize_public_duel_runtime(config: dict) -> dict:
 
 
 def _extract_group_id(event: AstrMessageEvent) -> str | None:
-    """尽可能兼容不同 AstrBot 版本/适配器的群号提取。"""
-    candidates = []
-
-    for attr in ("get_group_id", "get_chat_id"):
-        getter = getattr(event, attr, None)
-        if callable(getter):
-            try:
-                value = getter()
-                if value:
-                    candidates.append(value)
-            except Exception:
-                pass
-
-    for attr in ("group_id", "chat_id"):
-        value = getattr(event, attr, None)
-        if value:
-            candidates.append(value)
-
-    message_obj = getattr(event, "message_obj", None)
-    if message_obj is not None:
-        for attr in ("group_id", "group_openid", "peer_id"):
-            value = getattr(message_obj, attr, None)
-            if value:
-                candidates.append(value)
-        for nested in ("group", "sender", "scene"):
-            obj = getattr(message_obj, nested, None)
-            if obj is None:
-                continue
-            for attr in ("id", "group_id"):
-                value = getattr(obj, attr, None)
-                if value:
-                    candidates.append(value)
-
-    session = getattr(event, "session", None)
-    if session is not None:
-        for attr in ("group_id",):
-            value = getattr(session, attr, None)
-            if value:
-                candidates.append(value)
-
-    for value in candidates:
-        text = str(value).strip()
-        if not text:
-            continue
-        if text.isdigit():
-            return text
-        match = re.search(r"(\d{5,})", text)
-        if match:
-            return match.group(1)
-
-    return None
-
-
-def _normalize_luck_command(raw_text: str) -> str | None:
-    """仅兼容前后空白与全角空格，不放宽到普通聊天可误触的程度。"""
-    text = str(raw_text or "").replace("\u3000", " ").strip()
-    if not text:
-        return ""
-    match = re.match(r"^/luck(?:\s+(.*))?$", text, flags=re.IGNORECASE)
-    if not match:
+    """基于 AstrBot 4.30 标准事件接口提取群号。"""
+    raw = str(event.get_group_id() or "").strip()
+    if not raw:
         return None
-    cmd = (match.group(1) or "").replace("\u3000", " ")
-    cmd = re.sub(r"\s+", " ", cmd).strip()
-    return cmd
+    if raw.isdigit():
+        return raw
+    match = re.search(r"(\d{5,})", raw)
+    return match.group(1) if match else raw
 
 
 def _extract_at_target(event: AstrMessageEvent) -> tuple[str | None, str | None]:
@@ -288,11 +181,9 @@ def _is_group_access_allowed(group_id: str, plugin_name: str = PLUGIN_NAME) -> b
     return True
 
 
-PLUGIN_NAME = "luck_rank"
-AUTHOR = "YourName" # 可修改为你自己的名字
-VERSION = "5.4.2-Pro"
+VERSION = "5.5.0-Pro"
 
-@register(PLUGIN_NAME, AUTHOR, "异世界战术金币系统", VERSION)
+
 class LuckPlugin(Star):
     def __init__(self, context: Context, config: AstrBotConfig = None):
         super().__init__(context)
@@ -302,8 +193,9 @@ class LuckPlugin(Star):
         self._last_runtime_config = self._base_config
         self._private_admin_verified_until: dict[str, float] = {}
 
+        plugin_name = getattr(self, "name", None) or PLUGIN_NAME
         # 启动时先确保默认 profile 与旧数据迁移到位
-        migrate_legacy_storage(self.name or PLUGIN_NAME)
+        migrate_legacy_storage(plugin_name)
 
         # 启动 WebUI，用独立进程跑，和主程序完全隔离
         self._webui_process = None
@@ -311,7 +203,7 @@ class LuckPlugin(Star):
         if webui_cfg.get("enable", False):
             webui_port = int(webui_cfg.get("port", 4399) or 4399)
             webui_access_password = str(webui_cfg.get("access_password", "12345678") or "12345678").strip() or "12345678"
-            _write_webui_access_password(webui_access_password, self.name or PLUGIN_NAME)
+            _write_webui_access_password(webui_access_password, plugin_name)
             from multiprocessing import Process
             from .webui.server import run_server_process
             self._webui_process = Process(
@@ -322,42 +214,18 @@ class LuckPlugin(Star):
             self._webui_process.start()
             print(f"[WebUI] 管理界面已在独立进程启动，端口：{webui_port}")
 
+    async def terminate(self):
+        if self._webui_process is not None and self._webui_process.is_alive():
+            self._webui_process.terminate()
+            self._webui_process.join(timeout=3)
+
     def _is_forward_bubble_enabled(self, current_config: dict | None = None) -> bool:
         config_data = current_config or self._last_runtime_config or self._base_config or {}
         return bool(config_data.get("enable_forward_bubble", False))
 
-    def _get_bot_uin(self, event: AstrMessageEvent):
-        candidates = []
-
-        for attr in ("self_id",):
-            value = getattr(event, attr, None)
-            if value:
-                candidates.append(value)
-
-        getter = getattr(event, "get_self_id", None)
-        if callable(getter):
-            try:
-                value = getter()
-                if value:
-                    candidates.append(value)
-            except Exception:
-                pass
-
-        message_obj = getattr(event, "message_obj", None)
-        if message_obj is not None:
-            value = getattr(message_obj, "self_id", None)
-            if value:
-                candidates.append(value)
-
-        for value in candidates:
-            text = str(value).strip()
-            if not text:
-                continue
-            if text.isdigit():
-                return int(text)
-            return text
-
-        return 0
+    def _get_bot_uin(self, event: AstrMessageEvent) -> str:
+        text = str(event.get_self_id() or "").strip()
+        return text or "0"
 
     def _can_use_forward_bubble(self, event: AstrMessageEvent, current_config: dict | None = None) -> bool:
         if not self._is_forward_bubble_enabled(current_config):
@@ -457,7 +325,7 @@ class LuckPlugin(Star):
 
     def _refresh_runtime_config(self, group_id: str) -> tuple[LuckBank, dict]:
         """按群读取运行时配置，确保用户数据与配置方案双重隔离。"""
-        runtime_ctx = get_runtime_context(group_id, self.name or PLUGIN_NAME)
+        runtime_ctx = get_runtime_context(group_id, getattr(self, "name", None) or PLUGIN_NAME)
         runtime_override = _load_runtime_override(str(runtime_ctx["runtime_config_file"]))
         merged_config = _normalize_public_duel_runtime(_deep_merge_dict(self._base_config, runtime_override))
         merged_config["_storage_paths"] = runtime_ctx
@@ -513,7 +381,7 @@ class LuckPlugin(Star):
         event.stop_event()
         self._patch_event_forward_bubble(event, current_config)
 
-        if not str(group_id).startswith("private_") and not _is_group_access_allowed(group_id, self.name or PLUGIN_NAME):
+        if not str(group_id).startswith("private_") and not _is_group_access_allowed(group_id, getattr(self, "name", None) or PLUGIN_NAME):
             return
 
         user_id = event.get_sender_id()
@@ -839,38 +707,7 @@ class LuckPlugin(Star):
         return sender_id in extra_admins
 
     def _is_native_admin(self, event: AstrMessageEvent) -> bool:
-        method_names = (
-            "is_admin",
-            "get_is_admin",
-            "is_admin_user",
-            "is_superuser",
-            "get_is_superuser",
-            "is_owner",
-        )
-        attr_names = (
-            "is_admin",
-            "admin",
-            "sender_is_admin",
-            "is_superuser",
-            "is_owner",
-        )
-        role_names = ("role", "sender_role", "user_role", "member_role", "permission", "permissions")
-        positive_roles = {"admin", "owner", "administrator", "superuser", "group_admin", "group_owner"}
-
-        for target in _collect_native_admin_targets(event):
-            for name in method_names:
-                result = _call_noarg_bool(target, name)
-                if result is not None:
-                    return result
-            for name in attr_names:
-                result = _bool_from_unknown(getattr(target, name, None))
-                if result is not None:
-                    return result
-            for name in role_names:
-                value = getattr(target, name, None)
-                if isinstance(value, str) and value.strip().lower() in positive_roles:
-                    return True
-        return False
+        return bool(event.is_admin())
 
     def _is_admin(self, event: AstrMessageEvent, sender_id: str, current_config: dict) -> bool:
         if self._is_extra_admin(sender_id, current_config):

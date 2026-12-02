@@ -1,5 +1,17 @@
 # Changelog
 
+## 5.5.0-Pro - 2026-12-02
+
+本次更新完成对 AstrBot `4.30.0` 的纯净适配与仓库元信息统一。
+
+### 更新公告
+
+- 移除已弃用的 `@register` 装饰器并改为显式导入消息组件，消除导入期 `DeprecationWarning`。
+- `metadata.yaml` 统一 `repo` 为实际仓库地址 `https://github.com/zzz27578/astrbot_plugin_luckly`，递增版本至 `5.5.0-Pro`，设置 `astrbot_version: ">=4.30.0,<5"`，并补充 `short_desc` 与 `links`。
+- 同步主程序 `VERSION` 与 WebUI 页面展示版本号及仓库链接为 `5.5.0-Pro` / `astrbot_plugin_luckly`。
+- 精简旧版事件兼容探测代码，统一使用 AstrBot 4.30 标准 `event.get_group_id()`、`event.get_self_id()` 与 `event.is_admin()` 接口，并补充 `terminate()` 生命周期回收 WebUI 子进程。
+- `_conf_schema.json` 在严格保留全部现有配置键名、层级与默认值的前提下，为次级/高级对象分组启用 AstrBot 4.30 默认折叠（`"collapsed": true`）。
+
 ## 5.4.2-Pro - 2026-05-04
 
 本次更新新增了 QQ 合并转发气泡能力，用于将插件内的系统消息切换为 OneBot v11 下的转发气泡展示，并补齐了运行配置开关与插件内部统一发送封装。

@@ -951,39 +951,8 @@ def _extract_duel_stake(raw_text: str) -> int | None:
 
 
 def _extract_group_id_from_event(event: AstrMessageEvent) -> str:
-    candidates = []
-
-    for attr in ("get_group_id", "get_chat_id"):
-        getter = getattr(event, attr, None)
-        if callable(getter):
-            try:
-                value = getter()
-                if value:
-                    candidates.append(value)
-            except Exception:
-                pass
-
-    for attr in ("group_id", "chat_id", "session_id"):
-        value = getattr(event, attr, None)
-        if value:
-            candidates.append(value)
-
-    message_obj = getattr(event, "message_obj", None)
-    if message_obj is not None:
-        for attr in ("group_id", "group_openid", "peer_id"):
-            value = getattr(message_obj, attr, None)
-            if value:
-                candidates.append(value)
-
-    session = getattr(event, "session", None)
-    if session is not None:
-        for attr in ("group_id",):
-            value = getattr(session, attr, None)
-            if value:
-                candidates.append(value)
-
-    for value in candidates:
-        text = str(value).strip()
+    for value in (event.get_group_id(), event.get_session_id()):
+        text = str(value or "").strip()
         if not text:
             continue
         if text.isdigit():
@@ -991,7 +960,6 @@ def _extract_group_id_from_event(event: AstrMessageEvent) -> str:
         match = re.search(r"(\d{5,})", text)
         if match:
             return match.group(1)
-
     return ""
 
 

@@ -37,6 +37,7 @@
   "ui_settings": {
     "type": "object",
     "description": "🖥️ 界面与显示设置",
+    "collapsed": true,
     "items": {
       "panel_title": {
         "type": "string",
@@ -55,6 +56,7 @@
   "webui_settings": {
     "type": "object",
     "description": "🌐 WebUI 管理界面",
+    "collapsed": true,
     "items": {
       "enable": {
         "type": "bool",
@@ -79,6 +81,7 @@
   "visitor_collab": {
     "type": "object",
     "description": "访客协作与临时授权",
+    "collapsed": true,
     "items": {
       "enable": {
         "type": "bool",
@@ -218,6 +221,7 @@
       "custom_rarity_weights": {
         "type": "object",
         "description": "⚙️ 自定义稀有度权重（rarity_mode 为 custom 时生效）",
+        "collapsed": true,
         "condition": {
           "enable": true
         },
@@ -266,6 +270,7 @@
       "economy_settings": {
         "type": "object",
         "description": "💰 抽取与经济参数",
+        "collapsed": true,
         "condition": {
           "enable": true
         },
